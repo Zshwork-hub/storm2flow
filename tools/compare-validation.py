@@ -82,8 +82,18 @@ def validate_manifest(manifest: dict) -> None:
         if not math.isfinite(float(manifest[name])):
             raise ValueError(f"{name} must be finite")
     for name in ("acceptance_peak_relative_error", "acceptance_volume_relative_error"):
-        if manifest.get(name) is None:
+        value = manifest.get(name)
+        if value is None:
             raise ValueError(f"{name} must be explicit")
+        if not math.isfinite(float(value)) or float(value) < 0:
+            raise ValueError(f"{name} must be finite and non-negative")
+    time_tolerance = manifest.get("acceptance_peak_time_error_h")
+    if time_tolerance is not None and (
+        not math.isfinite(float(time_tolerance)) or float(time_tolerance) < 0
+    ):
+        raise ValueError(
+            "acceptance_peak_time_error_h must be finite and non-negative"
+        )
 
 
 def compare(manifest: dict, observed_path: Path, modeled_path: Path) -> dict:
