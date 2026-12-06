@@ -1,0 +1,65 @@
+import importlib.util
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+MODULE = Path(__file__).parents[1] / "tools" / "compare-validation.py"
+SPEC = importlib.util.spec_from_file_location("compare_validation", MODULE)
+COMPARE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(COMPARE)
+
+
+class ValidationComparatorTests(unittest.TestCase):
+    def write_case(self, manifest, observed, modeled):
+        root = Path(self.temp.name)
+        (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        for name, rows in (("observed.csv", observed), ("modeled.csv", modeled)):
+            (root / name).write_text(
+                "start_time_h,end_time_h,mean_flow_m3s\n"
+                + "".join(f"{a},{b},{q}\n" for a, b, q in rows),
+                encoding="utf-8",
+            )
+        return root
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.manifest = {
+            "flow_semantics": "interval_mean",
+            "time_step_h": 1,
+            "expected_peak_mean_flow_m3s": 2,
+            "expected_peak_interval_start_h": 1,
+            "expected_volume_m3": 10800,
+            "acceptance_peak_relative_error": 0.2,
+            "acceptance_volume_relative_error": 0.2,
+        }
+
+    def test_reports_separate_errors(self):
+        root = self.write_case(
+            self.manifest,
+            [(0, 1, 1), (1, 2, 2), (2, 3, 0)],
+            [(0, 1, 1), (1, 2, 2.2), (2, 3, 0)],
+        )
+        result = COMPARE.compare(
+            self.manifest, root / "observed.csv", root / "modeled.csv"
+        )
+        self.assertAlmostEqual(result["errors"]["peak_flow_relative_error"], 0.1)
+        self.assertAlmostEqual(result["errors"]["volume_relative_error"], 0.1)
+        self.assertEqual(result["errors"]["peak_time_error_h"], 0)
+        self.assertTrue(result["passed"])
+
+    def test_rejects_point_observation_reference(self):
+        manifest = dict(self.manifest, flow_semantics="point_observation_or_unresolved")
+        with self.assertRaisesRegex(ValueError, "interval_mean"):
+            COMPARE.validate_manifest(manifest)
+
+    def test_rejects_incomplete_manifest(self):
+        manifest = dict(self.manifest)
+        del manifest["expected_volume_m3"]
+        with self.assertRaisesRegex(ValueError, "incomplete manifest"):
+            COMPARE.validate_manifest(manifest)
+
+
+if __name__ == "__main__":
+    unittest.main()
