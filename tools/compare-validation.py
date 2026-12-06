@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Compare an interval-mean reference hydrograph with a storm2flow result.
+
+This is deliberately independent of storm2flow internals. It refuses incomplete
+or point-observation manifests and reports peak, volume, and peak-time errors
+separately.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import math
+from pathlib import Path
+
+REQUIRED = (
+    "flow_semantics",
+    "time_step_h",
+    "expected_peak_mean_flow_m3s",
+    "expected_peak_interval_start_h",
+    "expected_volume_m3",
+)
+
+
+def read_hydrograph(path: Path) -> list[tuple[float, float, float]]:
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    required = {"start_time_h", "end_time_h", "mean_flow_m3s"}
+    if not rows or not required.issubset(rows[0]):
+        raise ValueError(f"{path}: required columns are {sorted(required)}")
+    values = []
+    for row in rows:
+        start, end, flow = (
+            float(row["start_time_h"]),
+            float(row["end_time_h"]),
+            float(row["mean_flow_m3s"]),
+        )
+        if not all(math.isfinite(v) for v in (start, end, flow)):
+            raise ValueError(f"{path}: non-finite value")
+        if end <= start or flow < 0:
+            raise ValueError(f"{path}: invalid interval or negative flow")
+        values.append((start, end, flow))
+    return values
+
+
+def summarize(rows: list[tuple[float, float, float]]) -> dict[str, float]:
+    peak = max(rows, key=lambda item: item[2])
+    return {
+        "peak_mean_flow_m3s": peak[2],
+        "peak_interval_start_h": peak[0],
+        "peak_interval_end_h": peak[1],
+        "volume_m3": sum((end - start) * 3600 * flow for start, end, flow in rows),
+    }
+
+
+def validate_manifest(manifest: dict) -> None:
+    missing = [name for name in REQUIRED if manifest.get(name) is None]
+    if missing:
+        raise ValueError("incomplete manifest: " + ", ".join(missing))
+    if manifest["flow_semantics"] != "interval_mean":
+        raise ValueError("flow_semantics must be interval_mean")
+    if float(manifest["time_step_h"]) <= 0:
+        raise ValueError("time_step_h must be positive")
+    for name in REQUIRED[2:]:
+        if not math.isfinite(float(manifest[name])):
+            raise ValueError(f"{name} must be finite")
+    for name in ("acceptance_peak_relative_error", "acceptance_volume_relative_error"):
+        if manifest.get(name) is None:
+            raise ValueError(f"{name} must be explicit")
+
+
+def compare(manifest: dict, observed_path: Path, modeled_path: Path) -> dict:
+    validate_manifest(manifest)
+    reference = summarize(read_hydrograph(observed_path))
+    model = summarize(read_hydrograph(modeled_path))
+
+    peak_error = (
+        model["peak_mean_flow_m3s"] / reference["peak_mean_flow_m3s"] - 1
+        if reference["peak_mean_flow_m3s"]
+        else None
+    )
+    volume_error = (
+        model["volume_m3"] / reference["volume_m3"] - 1
+        if reference["volume_m3"]
+        else None
+    )
+    peak_time_error = (
+        model["peak_interval_start_h"] - reference["peak_interval_start_h"]
+    )
+    acceptance = {
+        "peak_flow_pass": peak_error is not None
+        and abs(peak_error) <= float(manifest["acceptance_peak_relative_error"]),
+        "volume_pass": volume_error is not None
+        and abs(volume_error) <= float(manifest["acceptance_volume_relative_error"]),
+        "peak_time_pass": (
+            None
+            if manifest.get("acceptance_peak_time_error_h") is None
+            else abs(peak_time_error)
+            <= float(manifest["acceptance_peak_time_error_h"])
+        ),
+    }
+    return {
+        "reference": reference,
+        "model": model,
+        "errors": {
+            "peak_flow_relative_error": peak_error,
+            "volume_relative_error": volume_error,
+            "peak_time_error_h": peak_time_error,
+        },
+        "acceptance": acceptance,
+        "passed": bool(
+            acceptance["peak_flow_pass"]
+            and acceptance["volume_pass"]
+            and acceptance["peak_time_pass"] is not False
+        ),
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--manifest", type=Path, required=True)
+    parser.add_argument("--observed", type=Path, required=True)
+    parser.add_argument("--modeled", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+
+    manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
+    result = compare(manifest, args.observed, args.modeled)
+    args.output.write_text(
+        json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0 if result["passed"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
