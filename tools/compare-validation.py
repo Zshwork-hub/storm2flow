@@ -13,6 +13,8 @@ import json
 import math
 from pathlib import Path
 
+GRID_TOLERANCE = 1e-9
+
 REQUIRED = (
     "flow_semantics",
     "time_step_h",
@@ -39,7 +41,12 @@ def read_hydrograph(path: Path) -> list[tuple[float, float, float]]:
             raise ValueError(f"{path}: non-finite value")
         if end <= start or flow < 0:
             raise ValueError(f"{path}: invalid interval or negative flow")
+        if values and abs(start - values[-1][1]) > GRID_TOLERANCE:
+            raise ValueError(f"{path}: intervals are not contiguous")
         values.append((start, end, flow))
+    widths = [end - start for start, end, _ in values]
+    if any(abs(width - widths[0]) > GRID_TOLERANCE for width in widths[1:]):
+        raise ValueError(f"{path}: interval widths are inconsistent")
     return values
 
 
@@ -51,6 +58,16 @@ def summarize(rows: list[tuple[float, float, float]]) -> dict[str, float]:
         "peak_interval_end_h": peak[1],
         "volume_m3": sum((end - start) * 3600 * flow for start, end, flow in rows),
     }
+
+
+def validate_grid(reference_rows, model_rows, step_h: float) -> None:
+    if len(reference_rows) != len(model_rows):
+        raise ValueError("observed and modeled grids have different lengths")
+    for reference, model in zip(reference_rows, model_rows):
+        if any(abs(a - b) > GRID_TOLERANCE for a, b in zip(reference[:2], model[:2])):
+            raise ValueError("observed and modeled grids do not align")
+        if abs((reference[1] - reference[0]) - step_h) > GRID_TOLERANCE:
+            raise ValueError("hydrograph interval does not match manifest time_step_h")
 
 
 def validate_manifest(manifest: dict) -> None:
@@ -71,8 +88,11 @@ def validate_manifest(manifest: dict) -> None:
 
 def compare(manifest: dict, observed_path: Path, modeled_path: Path) -> dict:
     validate_manifest(manifest)
-    reference = summarize(read_hydrograph(observed_path))
-    model = summarize(read_hydrograph(modeled_path))
+    reference_rows = read_hydrograph(observed_path)
+    model_rows = read_hydrograph(modeled_path)
+    validate_grid(reference_rows, model_rows, float(manifest["time_step_h"]))
+    reference = summarize(reference_rows)
+    model = summarize(model_rows)
 
     peak_error = (
         model["peak_mean_flow_m3s"] / reference["peak_mean_flow_m3s"] - 1
@@ -100,6 +120,7 @@ def compare(manifest: dict, observed_path: Path, modeled_path: Path) -> dict:
         ),
     }
     return {
+        "manifest_expected": {name: manifest[name] for name in REQUIRED[2:]},
         "reference": reference,
         "model": model,
         "errors": {
