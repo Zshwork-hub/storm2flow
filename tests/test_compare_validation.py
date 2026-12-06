@@ -63,6 +63,19 @@ class ValidationComparatorTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "grids do not align"):
             COMPARE.compare(self.manifest, root / "observed.csv", root / "modeled.csv")
 
+    def test_rejects_invalid_acceptance_tolerances(self):
+        for key, value in (
+            ("acceptance_peak_relative_error", -0.1),
+            ("acceptance_volume_relative_error", float("nan")),
+            ("acceptance_peak_time_error_h", -1),
+        ):
+            manifest = dict(self.manifest)
+            manifest[key] = value
+            with self.subTest(key=key), self.assertRaisesRegex(
+                ValueError, "finite and non-negative"
+            ):
+                COMPARE.validate_manifest(manifest)
+
     def test_rejects_incomplete_manifest(self):
         manifest = dict(self.manifest)
         del manifest["expected_volume_m3"]
