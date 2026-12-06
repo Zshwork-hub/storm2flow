@@ -58,7 +58,7 @@ class ValidationComparatorTests(unittest.TestCase):
         root = self.write_case(
             self.manifest,
             [(0, 1, 1), (1, 2, 2), (2, 3, 0)],
-            [(0, 1, 1), (1.5, 2.5, 2), (2.5, 3.5, 0)],
+            [(0.25, 1.25, 1), (1.25, 2.25, 2), (2.25, 3.25, 0)],
         )
         with self.assertRaisesRegex(ValueError, "grids do not align"):
             COMPARE.compare(self.manifest, root / "observed.csv", root / "modeled.csv")
