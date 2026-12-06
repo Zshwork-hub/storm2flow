@@ -54,6 +54,15 @@ class ValidationComparatorTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "interval_mean"):
             COMPARE.validate_manifest(manifest)
 
+    def test_rejects_misaligned_grids(self):
+        root = self.write_case(
+            self.manifest,
+            [(0, 1, 1), (1, 2, 2), (2, 3, 0)],
+            [(0, 1, 1), (1.5, 2.5, 2), (2.5, 3.5, 0)],
+        )
+        with self.assertRaisesRegex(ValueError, "grids do not align"):
+            COMPARE.compare(self.manifest, root / "observed.csv", root / "modeled.csv")
+
     def test_rejects_incomplete_manifest(self):
         manifest = dict(self.manifest)
         del manifest["expected_volume_m3"]
