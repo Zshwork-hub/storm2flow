@@ -76,8 +76,8 @@ def validate_manifest(manifest: dict) -> None:
         raise ValueError("incomplete manifest: " + ", ".join(missing))
     if manifest["flow_semantics"] != "interval_mean":
         raise ValueError("flow_semantics must be interval_mean")
-    if float(manifest["time_step_h"]) <= 0:
-        raise ValueError("time_step_h must be positive")
+    if not math.isfinite(float(manifest["time_step_h"])) or float(manifest["time_step_h"]) <= 0:
+        raise ValueError("time_step_h must be finite and positive")
     for name in REQUIRED[2:]:
         if not math.isfinite(float(manifest[name])):
             raise ValueError(f"{name} must be finite")
