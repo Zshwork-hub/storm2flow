@@ -67,12 +67,21 @@ class ValidationComparatorTests(unittest.TestCase):
         for key, value in (
             ("acceptance_peak_relative_error", -0.1),
             ("acceptance_volume_relative_error", float("nan")),
+            ("acceptance_volume_relative_error", float("inf")),
             ("acceptance_peak_time_error_h", -1),
         ):
             manifest = dict(self.manifest)
             manifest[key] = value
             with self.subTest(key=key), self.assertRaisesRegex(
                 ValueError, "finite and non-negative"
+            ):
+                COMPARE.validate_manifest(manifest)
+
+    def test_rejects_nonfinite_time_step(self):
+        for value in (float("nan"), float("inf"), float("-inf")):
+            manifest = dict(self.manifest, time_step_h=value)
+            with self.subTest(value=value), self.assertRaisesRegex(
+                ValueError, "time_step_h must be finite and positive"
             ):
                 COMPARE.validate_manifest(manifest)
 
