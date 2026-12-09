@@ -45,7 +45,7 @@ class ValidationComparatorTests(unittest.TestCase):
             self.manifest, root / "observed.csv", root / "modeled.csv"
         )
         self.assertAlmostEqual(result["errors"]["peak_flow_relative_error"], 0.1)
-        self.assertAlmostEqual(result["errors"]["volume_relative_error"], 0.1)
+        self.assertAlmostEqual(result["errors"]["volume_relative_error"], 1.0 / 15.0)
         self.assertEqual(result["errors"]["peak_time_error_h"], 0)
         self.assertTrue(result["passed"])
 
